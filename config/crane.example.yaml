@@ -1,0 +1,166 @@
+# Example crane.yaml: one local Ollama server and one hosted provider (Mistral).
+# This file is generated from the same writer './crane setup' uses; do not edit it by
+# hand (regenerate: python3 -m crane_cli.yaml_out --write-example). Copy it to crane.yaml
+# only if you prefer editing to the wizard. Hosted prices below are examples: check your
+# provider's price page. Reference: docs/CONFIGURATION.md and docs/PROVIDERS.md.
+
+# Format version of this file.
+version: 1
+
+# ═══ PART 1 — REQUIRED ═══
+# The system cannot work without these: where models are served and which model plays which
+# role.
+
+# Where models are served. Add more with './crane setup' or './crane provider add'. Keys
+# never appear here: each provider names a key file under secrets/.
+providers:
+  # Your label for this provider: lowercase letters, digits, '_' (up to 31 characters),
+  # starting with a letter. 'gateway' and 'default' are reserved.
+  - id: local
+    # openai (any OpenAI-compatible server, local or hosted) | anthropic (Anthropic's native
+    # API).
+    wire: openai
+    # API base URL WITHOUT /chat/completions or /messages. A server on this machine is
+    # host.containers.internal (podman) or host.docker.internal (docker) as seen from the
+    # containers.
+    base_url: "http://host.containers.internal:11434/v1"
+    # File holding the API key, e.g. secrets/openrouter.key (mode 0600). null for a keyless
+    # local server. Only the gateway reads it; crane never sees a key.
+    key_file: null
+    # The models crane may call on this provider. Every model needs a price: crane refuses
+    # to call a model it cannot price, because its budget could not be enforced.
+    models:
+      # The model id exactly as the provider lists it.
+      - id: "gpt-oss:20b"
+        # Price per million input tokens (0 for a local model).
+        input_per_mtok: 0
+        # Price per million output tokens (0 for a local model).
+        output_per_mtok: 0
+        # USD | EUR
+        currency: USD
+        # Optional: context window in tokens, as the server is configured.
+        context: 32768
+        # Optional: true if the model accepts image input.
+        vision: false
+        # Optional: true if the model honours response_format {"type": "json_object"}.
+        json_mode: true
+  - id: mistral
+    wire: openai
+    base_url: "https://api.mistral.ai/v1"
+    key_file: "secrets/mistral.key"
+    models:
+      - id: mistral-small-latest
+        input_per_mtok: 0.15
+        output_per_mtok: 0.6
+        currency: USD
+        context: 256000
+        vision: true
+        json_mode: true
+      - id: mistral-large-latest
+        input_per_mtok: 0.5
+        output_per_mtok: 1.5
+        currency: USD
+        context: 256000
+        json_mode: true
+
+# Which model does what, as "<provider-id>/<model-id>" (split on the first '/').
+roles:
+  # REQUIRED. Most reasoning steps; pick the cheapest model that reliably answers with one
+  # JSON object per step.
+  workhorse: "local/gpt-oss:20b"
+  # Critical steps (file writes, code). null: the workhorse.
+  stronger: "mistral/mistral-small-latest"
+  # Used only when a mandate grants it. null: the stronger model.
+  escalation: "mistral/mistral-large-latest"
+  # Cheap background reads. null: the workhorse.
+  small: null
+  # Image input; the model must have vision: true. null: image input is refused, and crane
+  # says so.
+  vision: "mistral/mistral-small-latest"
+  # Audit-committee seats, ideally 3 models from different vendors so their votes are
+  # independent. []: three seats of the stronger model.
+  audit:
+    - "mistral/mistral-large-latest"
+    - "local/gpt-oss:20b"
+    - "mistral/mistral-small-latest"
+
+# ═══ PART 2 — YOUR CHOICES ═══
+# Risk appetite and quality of life. Every key has a safe default; each comment says what it
+# trades.
+
+# Spending limits, in USD (EUR prices are compared as given).
+budget:
+  # enforce: a cap refuses further calls | alert: caps only warn | observe: spend is only
+  # recorded. Trade: enforce can stop a job mid-way when money runs out; alert and observe
+  # never stop anything, so a runaway loop costs real money.
+  mode: enforce
+  # Monthly budget; crane derives weekly and daily envelopes from it.
+  monthly_usd: 20
+  # Above this spend rate, scheduled (non-interactive) work is held; your own requests still
+  # run.
+  hourly_burn_usd: 2
+  # Circuit breaker on the number of model calls across all providers in any 2 hours.
+  calls_per_2h: 1500
+
+# How much crane does on its own. See docs/CONFIGURATION.md for the full switch table.
+autonomy:
+  # observe: records what it would change about itself and changes nothing | guided: answers
+  # its own open needs (helper scripts after a peer vote, role notes, investigating its
+  # failures twice a day); self-edits of souls, forms, experiments and code stay record-only
+  # | full: also enacts soul edits, forms and experiments. Trade: more autonomy means more
+  # background spend (bounded by the budget) and more change you did not ask for.
+  preset: guided
+  # Set single switches over the preset, e.g. {CRANE_EVOLUTION_MODE: observe}. Only names
+  # from the table in docs/CONFIGURATION.md are accepted.
+  overrides: {}
+
+# What may leave this machine. The gateway is crane's only route out.
+egress:
+  # Hosts reachable beyond your providers (exact host, or .suffix for a domain). Trade: each
+  # entry is a place crane's tools could send data. Default: none.
+  extra_domains: []
+  # Independent hard cap at the gateway on provider calls per UTC day; it does not trust
+  # crane's own ledger.
+  gateway_calls_per_day: 5000
+
+# Running model-written code.
+sandbox:
+  # Let builder actors run model-written Python inside a kernel fence with no network.
+  # Trade: off removes a capability (data work, quick computations); on runs code you did
+  # not read, inside the fence.
+  code_act: true
+  # Refuse to run code when the kernel cannot fence it (Landlock). false runs it unfenced
+  # and marks every result so. Keep true unless you understand the risk.
+  require_fence: true
+
+# How you reach crane.
+channels:
+  # Port of the HTTP API, published on 127.0.0.1 only.
+  http_port: 4001
+  # A second bearer token for an external engineering agent. Trade: another credential that
+  # can submit work.
+  engineer:
+    enabled: false
+  # Expose crane's tools to MCP clients (bearer-gated). crane is an MCP server only; it
+  # cannot use tools from other MCP servers yet.
+  mcp:
+    enabled: false
+  # Experimental chat-bot channel. token_file: the bot token file; operator_ids: the user
+  # ids allowed to talk to crane.
+  telegram:
+    enabled: false
+    token_file: null
+    operator_ids: []
+
+# What crane remembers between jobs.
+memory:
+  # Extract a lesson after each job and show relevant ones later. Trade: about one extra
+  # model call per job.
+  lessons: true
+
+# Names used in replies and logs.
+identity:
+  # Name of this install.
+  name: crane
+  # Display name of the actor that talks to you.
+  concierge_name: Concierge

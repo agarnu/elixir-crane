@@ -1,0 +1,5 @@
+{
+  "job_open_events": ["enqueued", "started"],
+  "job_terminal_events": ["done", "auto_done", "error", "killed", "exceeded"],
+  "error_event_exclude": "_decided$"
+}

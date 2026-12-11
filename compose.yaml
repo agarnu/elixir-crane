@@ -1,0 +1,129 @@
+# crane: postgres + crane + gateway.
+#
+# Start it with ./crane up, which first writes runtime/ from crane.yaml. Only the
+# gateway's inbound door is published, on the host's 127.0.0.1. The gateway's provider
+# routes (:8787) and CONNECT proxy (:8788) are never published: they are reachable
+# only from the crane-internal network. crane and postgres are on crane-internal only,
+# which has no route out; the gateway is the one service also on crane-egress.
+#
+# Variables set by the launcher (all have defaults here):
+#   CRANE_HTTP_PORT      host port of the door (from channels.http_port)
+#   CRANE_RUN_AS         uid:gid that owns secrets/ as seen in the gateway container
+#   CRANE_SELINUX_LABEL  ",z" on SELinux hosts, so containers may read the bind mounts
+# Optional, from your shell: CRANE_MEMORY_LIMIT, CRANE_PIDS_LIMIT, CRANE_TMP_SIZE,
+#   CRANE_BAKE_EMBEDDINGS (0 skips the embedding model at build time).
+
+networks:
+  crane-internal:
+    internal: true
+  crane-egress: {}
+
+volumes:
+  crane-data: {}
+  crane-pg: {}
+
+services:
+  postgres:
+    image: docker.io/pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: crane
+      POSTGRES_DB: crane_events
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+    volumes:
+      - crane-pg:/var/lib/postgresql/data
+      - ./secrets/pg_password:/run/secrets/pg_password:ro${CRANE_SELINUX_LABEL:-}
+    networks:
+      - crane-internal
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256m
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crane -d crane_events"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: deploy/Containerfile.tools
+    image: localhost/crane-tools:local
+    command: ["python3", "-m", "crane_cli", "gateway", "--config", "/config/gateway.json"]
+    user: "${CRANE_RUN_AS:-1000:1000}"
+    volumes:
+      - ./runtime/gateway.json:/config/gateway.json:ro${CRANE_SELINUX_LABEL:-}
+      - ./secrets:/secrets:ro${CRANE_SELINUX_LABEL:-}
+    ports:
+      - "127.0.0.1:${CRANE_HTTP_PORT:-4001}:4001"
+    networks:
+      - crane-internal
+      - crane-egress
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "host.containers.internal:host-gateway"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/_gateway/stats', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  crane:
+    build:
+      context: .
+      dockerfile: deploy/Containerfile
+      args:
+        BAKE_EMBEDDINGS: "${CRANE_BAKE_EMBEDDINGS:-1}"
+    image: localhost/crane:local
+    # an init process reaps the children that jobs start (shell commands, sandbox runs)
+    init: true
+    env_file:
+      - runtime/crane.env
+    environment:
+      RELEASE_TMP: /tmp
+    user: "1000:1000"
+    volumes:
+      - crane-data:/data
+      - ./runtime/config.json:/config/runtime/config.json:ro${CRANE_SELINUX_LABEL:-}
+    networks:
+      - crane-internal
+    read_only: true
+    tmpfs:
+      - /tmp:size=${CRANE_TMP_SIZE:-1g},mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: ${CRANE_PIDS_LIMIT:-1024}
+    mem_limit: ${CRANE_MEMORY_LIMIT:-6g}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      gateway:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4001/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 180s
+    restart: unless-stopped

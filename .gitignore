@@ -1,0 +1,14 @@
+_build/
+deps/
+*.beam
+.elixir_ls/
+/data/
+*.secret
+__pycache__/
+*.pyc
+/crane.yaml
+/secrets/
+/runtime/
+*.key
+*.token
+.env

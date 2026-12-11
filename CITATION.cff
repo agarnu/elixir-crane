@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use crane in work you publish, please cite it as below. This is a request, not a licence condition."
+title: "crane: a self-hosted, self-evolving multi-agent framework with governance in the record"
+type: software
+authors:
+  - given-names: "Alberto"
+    family-names: "García Núñez"
+version: 0.1.0
+date-released: 2026-12-11
+repository-code: "https://github.com/agarnu/elixir-crane"
+license: AGPL-3.0-only
+abstract: "crane is a multi-agent orchestration system in Elixir. Every actor, tool and service is a document animated by event-sourced jobs; every permission passes a fail-closed gate decided by recorded votes; and the system can change itself (scripts, role notes, actor documents) through governed doors, with an audit committee as its check. It runs in containers behind a gateway that holds provider keys and is the only route out."
+keywords:
+  - multi-agent systems
+  - agent orchestration
+  - elixir
+  - event sourcing
+  - agent governance
+  - self-improving systems
+  - llm

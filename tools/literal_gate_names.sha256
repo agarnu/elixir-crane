@@ -1,0 +1,5 @@
+# sha256[:16] of lowercase word tokens the shipped tree must never contain.
+# This public copy holds ONLY the self-test sentinel. A short word is recoverable from
+# its hash by trying a dictionary, so the real words are kept in a private plaintext
+# file outside the repository and given to the gate with --names-file.
+81dcedb58adf7618

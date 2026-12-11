@@ -1,0 +1,24 @@
+name: release gate
+on: [push, pull_request]
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.x" }
+      - name: literal gate self-test (the planted control must turn the gate red)
+        run: python3 tools/literal_gate.py --self-test
+      # Public classes only. The private names and patterns lists are deliberately not in
+      # CI: they live outside the repository, and tools/release_ready.py requires them at
+      # release time. A green result here is therefore NOT a release check.
+      - name: literal gate scan (public classes)
+        run: python3 tools/literal_gate.py
+      - name: credential scan self-test (each planted shape must be reported)
+        run: python3 tools/release_ready.py --self-test
+      - name: licence headers present
+        run: python3 tools/add_license_headers.py --check
+      - name: CLI unit tests
+        run: PYTHONPATH=tools python3 -m unittest discover -s tools/crane_cli/tests
+      - name: release tool unit tests
+        run: python3 -m unittest discover -s tools/tests

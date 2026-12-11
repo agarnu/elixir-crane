@@ -1,0 +1,21 @@
+# POSITIVE CONTROL for tools/literal_gate.py. It is never compiled and never scanned in the
+# normal run (test/gate_fixtures is skipped). `--self-test` copies it into a throwaway
+# lib/crane/planted.ex and docs/planted.md and requires RED on every class. It names no
+# real person: the sentinel word below is the only listed word and exists for this alone.
+# Each `form=` line must trip the name class on that line by itself.
+defmodule Crane.Planted do
+  @operator "gatecontrolsentinel"                  # form=plain
+  @operator_key :foo_gatecontrolsentinel_bar       # form=snake
+  @operator_slug "foo-gatecontrolsentinel-bar"     # form=kebab
+  @operator_env "GATECONTROLSENTINEL_TOKEN"        # form=upper-snake
+  @operator_mod FooGatecontrolsentinelBar          # form=camel
+  @operator_accented "gätecontrolsentinel"         # form=accent
+  @data_root "/run/media/someone/disk/crane"
+  # fixed per #1234 on 2099-01-31
+  @since "2099-02-01T00:00:00Z"                    # trips=incident-date
+  @evidence ["#4321"]                              # trips=tracker-number
+  # measured in example-run-1129
+  @model "claude-opus-5"
+  @control "gatepatterncontrol7"
+  # a provider API-version header is a date by design and must NOT trip: 2023-06-01
+end

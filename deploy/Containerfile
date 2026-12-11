@@ -1,0 +1,82 @@
+# The crane image: the BEAM release plus what its sandbox runner needs.
+# Build context is the repository root:
+#   podman build -f deploy/Containerfile -t localhost/crane:local .
+# BAKE_EMBEDDINGS=0 skips the embedding-model download (about 550 MB); the node then
+# searches capabilities lexically only.
+
+FROM docker.io/library/elixir:1.17-otp-27 AS builder
+
+ARG BAKE_EMBEDDINGS=1
+# Must name the model the node loads (Crane.EmbeddingServer).
+ARG EMBEDDING_MODEL=nomic-ai/nomic-embed-text-v1.5
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential git \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+ENV MIX_ENV=prod
+RUN mix local.hex --force && mix local.rebar --force
+
+COPY mix.exs mix.lock ./
+RUN mix deps.get --only prod && mix deps.compile
+
+COPY config/ config/
+COPY lib/ lib/
+COPY priv/ priv/
+# Native helpers (non-dumpable BEAM, sandbox fence) land in priv/native/ and travel
+# with the release's priv directory.
+COPY c_src/ c_src/
+RUN make -C c_src
+COPY rel/ rel/
+RUN mix compile
+
+# Bake the embedding model into a cache directory so the runtime needs no download.
+# :bumblebee and :exla must be started explicitly because --no-start starts nothing.
+ENV BUMBLEBEE_CACHE_DIR=/app/bumblebee-cache
+RUN mkdir -p /app/bumblebee-cache \
+    && if [ "$BAKE_EMBEDDINGS" = "1" ]; then \
+         EMBEDDING_MODEL="$EMBEDDING_MODEL" mix run --no-start -e ' \
+           repo = {:hf, System.fetch_env!("EMBEDDING_MODEL")}; \
+           {:ok, _} = Application.ensure_all_started(:bumblebee); \
+           {:ok, _} = Application.ensure_all_started(:exla); \
+           {:ok, _} = Bumblebee.load_model(repo, backend: {EXLA.Backend, client: :host}); \
+           {:ok, _} = Bumblebee.load_tokenizer(repo); \
+           IO.puts("embedding model cached")'; \
+       else echo "embedding bake skipped (BAKE_EMBEDDINGS=$BAKE_EMBEDDINGS)"; fi
+
+RUN mix release crane
+
+FROM docker.io/library/debian:bookworm-slim AS runtime
+
+# python3 runs the code sandbox (priv/codeact_runner.py, priv/sandbox_exec.py); both
+# import only the standard library at load time.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+         libssl3 libncurses6 libstdc++6 ca-certificates python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --uid 1000 --home-dir /var/lib/crane --create-home --shell /usr/sbin/nologin crane \
+    && mkdir -p /data /var/lib/crane/cache \
+    && chown crane:crane /data /var/lib/crane/cache
+
+# Nothing in crane needs a setuid or setgid binary; clearing the bits means a child
+# process cannot use one to change identity.
+RUN find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod a-s {} + \
+    && test -z "$(find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -print -quit)"
+
+WORKDIR /app
+COPY --from=builder /app/_build/prod/rel/crane ./
+COPY --from=builder --chown=crane:crane /app/bumblebee-cache /var/lib/crane/cache/bumblebee
+
+ENV PORT=4001 \
+    HOME=/var/lib/crane \
+    LANG=C.UTF-8 \
+    BUMBLEBEE_CACHE_DIR=/var/lib/crane/cache/bumblebee \
+    BUMBLEBEE_OFFLINE=1 \
+    RELEASE_TMP=/tmp \
+    ERL_CRASH_DUMP_BYTES=0
+
+USER crane
+EXPOSE 4001
+CMD ["/app/bin/crane", "start"]

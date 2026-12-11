@@ -1,0 +1,23 @@
+# The tools image: runs every Python tool of the install layer (wizard, export,
+# doctor, the operator client) and, as the `gateway` compose service, the gateway.
+# Build context is the repository root:
+#   podman build -f deploy/Containerfile.tools -t localhost/crane-tools:local .
+FROM docker.io/library/debian:bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-yaml ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin crane
+
+COPY tools/crane_cli /opt/crane_cli/crane_cli
+RUN python3 -m compileall -q /opt/crane_cli
+
+ENV PYTHONPATH=/opt/crane_cli \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    LANG=C.UTF-8
+
+WORKDIR /work
+USER crane
+CMD ["python3", "-m", "crane_cli", "help"]

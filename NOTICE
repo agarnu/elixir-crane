@@ -1,0 +1,51 @@
+elixir-crane ("crane")
+Copyright (C) 2026 Alberto García Núñez
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License, version 3 only (AGPL-3.0-only), as published by the Free
+Software Foundation. The licence text is in the file LICENSE.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See sections 15
+to 17 of the licence.
+
+ADDITIONAL TERMS UNDER SECTION 7 OF THE GNU AFFERO GENERAL PUBLIC LICENSE, VERSION 3
+
+1. (Section 7(b)) You must preserve the copyright notice above, the licence notices, and the
+   attribution line
+
+       crane, by Alberto García Núñez — https://github.com/agarnu/elixir-crane
+
+   in every source file that carries a notice, in this NOTICE file, and in the Appropriate Legal
+   Notices that any interactive user interface of your version displays (for a network service:
+   an About or credits page, or an equivalent that a user of the interface can reach).
+
+2. (Section 7(c)) Modified versions must be marked in reasonable ways as different from the
+   original version, and you must not misrepresent the origin of this material or present a
+   modified version as the original crane.
+
+These terms add no other restriction.
+
+DOCUMENTATION
+
+The documentation (the files under docs/, README.md and the other Markdown documents at the
+repository root) is licensed under Creative Commons Attribution-ShareAlike 4.0 International
+(LICENSES/CC-BY-SA-4.0.txt). Attribute it as: "elixir-crane documentation, by Alberto García Núñez,
+https://github.com/agarnu/elixir-crane".
+
+THIRD-PARTY MATERIAL
+
+Material adapted from other projects keeps the licence and notice of its source; a file listed in
+THIRD-PARTY-NOTICES.md under a different licence is under that licence.
+
+OTHER LICENSING
+
+The copyright holder can also license this work on other terms, including commercial terms. Such
+a licence binds those who receive the work under it and does not limit what anyone may do under
+the public licence above. To ask, open an issue at the repository or contact its owner through
+the repository's hosting profile.
+
+CITATION
+
+If you use crane in work you publish, please cite it: see CITATION.cff. This is a request, not a
+licence condition.

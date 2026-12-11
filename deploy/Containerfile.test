@@ -1,0 +1,31 @@
+# The test image: compiles the tree and runs its tests.
+#   podman build -f deploy/Containerfile.test -t crane-test .
+#   podman run --rm crane-test                      # the whole suite, no database
+#   podman run --rm crane-test mix test test/crane/config
+# Tests tagged :db need a PostgreSQL with pgvector and are excluded unless
+# CRANE_DB_TESTS=1 and DATABASE_URL are set.
+
+FROM docker.io/library/elixir:1.17-otp-27
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential git python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+# The embedding model is not downloaded for tests: capability search runs lexically.
+ENV BUMBLEBEE_OFFLINE=true
+
+COPY mix.exs mix.lock ./
+RUN mix local.hex --force && mix local.rebar --force && mix deps.get && mix deps.compile
+
+COPY config/ config/
+COPY lib/ lib/
+COPY priv/ priv/
+COPY c_src/ c_src/
+RUN make -C c_src
+COPY rel/ rel/
+COPY docs/ docs/
+COPY test/ test/
+RUN mix compile
+
+CMD ["mix", "test"]

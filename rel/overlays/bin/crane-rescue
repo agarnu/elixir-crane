@@ -1,0 +1,62 @@
+#!/bin/sh
+# crane-rescue: the troubleshoot command. Read-only: it reports on the
+# install and changes nothing.
+#
+# Run it from the install directory as
+#
+#   ./crane rescue check | dump | ask | help   [--out FILE] [--payloads none|clipped|full]
+#                                              [--events N] [--window N] [--question "..."]
+#
+# which executes this script inside the `crane` compose service. If the
+# `crane` container is not running at all, `./crane status` and
+# `./crane logs [crane|gateway|postgres]` are the first things to look at.
+#
+#   check   triage only: findings and a status line
+#   dump    the full redacted document (--out FILE also writes it there)
+#   ask     the document, then a model's reading of it (--question "...")
+#   help    list the options
+#
+# It runs inside the service node when the node answers the console, and in
+# a BEAM VM of its own when it does not, so it still works when the node is
+# down. CRANE_RESCUE_OFFLINE=1 forces the second path.
+#
+# Exit status: 0 nothing above info, 1 a warning, 2 a critical finding,
+# 3 the command itself could not run.
+set -u
+BIN="$(cd "$(dirname "$0")" && pwd)"
+[ $# -eq 0 ] && set -- help
+
+ARGS="$(for a in "$@"; do printf '%s\n' "$a"; done | base64 | tr -d '\n')"
+EXPR="Crane.Rescue.CLI.main_b64(\"$ARGS\")"
+OUT="$(mktemp "${TMPDIR:-/tmp}/crane-rescue.XXXXXX")" || exit 3
+trap 'rm -f "$OUT"' EXIT
+
+ran() { grep -q '^RESCUE_BEGIN$' "$OUT"; }
+
+if [ "${CRANE_RESCUE_OFFLINE:-0}" != "1" ]; then
+  "$BIN/crane" rpc "$EXPR" >"$OUT" 2>/dev/null
+fi
+
+if ! ran; then
+  # The node did not run it. Start a VM of its own, and tell it whether the
+  # console was tried: "tried and failed" is a finding, "not tried" is not.
+  if [ "${CRANE_RESCUE_OFFLINE:-0}" != "1" ]; then CRANE_RESCUE_CONSOLE=failed; export CRANE_RESCUE_CONSOLE; fi
+  "$BIN/crane" eval "$EXPR" >"$OUT" 2>&1
+fi
+
+if ! ran; then
+  echo "crane-rescue: could not run in the node or in a VM of its own. Raw output:" >&2
+  cat "$OUT" >&2
+  exit 3
+fi
+
+# Print what is between the two marker lines. Anything outside them is the
+# node's own log chatter, forwarded to this console while the command ran.
+sed -n '/^RESCUE_BEGIN$/,/^RESCUE_STATUS=/p' "$OUT" | grep -v -e '^RESCUE_BEGIN$' -e '^RESCUE_STATUS='
+
+case "$(grep '^RESCUE_STATUS=' "$OUT" | tail -n 1)" in
+  RESCUE_STATUS=ok) exit 0 ;;
+  RESCUE_STATUS=warn) exit 1 ;;
+  RESCUE_STATUS=critical) exit 2 ;;
+  *) exit 3 ;;
+esac

@@ -1,0 +1,14 @@
+# Kept out of every image build context: user state, secrets, build output.
+.git
+secrets
+runtime
+crane.yaml
+_build
+deps
+.elixir_ls
+**/__pycache__
+**/*.pyc
+*.secret
+*.key
+*.token
+.env

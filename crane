@@ -1,0 +1,244 @@
+#!/bin/sh
+# crane: the launcher. The host needs only a container runtime with compose and a
+# POSIX shell; every Python tool runs inside the tools image, with this checkout
+# mounted at /work. Run ./crane help for the commands.
+#
+# Environment overrides:
+#   CRANE_RUNTIME   docker | podman (default: podman if installed, else docker)
+#   CRANE_PROJECT   compose project name (default: crane)
+#   CRANE_URL       base URL of the door for ask/chat/status/doctor
+#   CRANE_UP_TIMEOUT seconds ./crane up waits for health (default 300)
+set -eu
+
+HERE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+cd "$HERE"
+
+PROJECT=${CRANE_PROJECT:-crane}
+TOOLS_IMAGE=localhost/crane-tools:local
+CRANE_IMAGE=localhost/crane:local
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'crane: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+	cat <<'EOF'
+usage: ./crane <command> [args]
+
+First run:
+  setup                 interactive wizard: writes crane.yaml and secrets/
+  up                    validate, export, build and start; waits until healthy
+  doctor                verify the install (providers, door, perimeter, store)
+  ask "<goal>"          submit a goal, wait, print the result
+                        (--timeout S, --max-steps N, --json)
+
+Every day:
+  chat                  one message per line, on your conversation with crane
+  inbox                 what is waiting on you: decisions, board items, messages (--ack)
+  decide <ref> assent|dissent --reason "..."
+                        record your decision on a sign-off shown by inbox
+  status                short summary of the running node
+  logs [service]        follow logs (services: crane, gateway, postgres)
+  down                  stop the stack (data volumes are kept)
+  rescue <args>         read-only troubleshooting inside the node (rescue help)
+
+Configuration:
+  provider ...          add, test or remove a model provider
+  validate              check crane.yaml
+  export                write runtime/ from crane.yaml (./crane up does this)
+  build                 (re)build both images
+  help                  this text
+EOF
+}
+
+# ── runtime detection ────────────────────────────────────────────────────────
+
+RT=""
+COMPOSE=""
+
+find_runtime() {
+	[ -n "$RT" ] && return 0
+	if [ -n "${CRANE_RUNTIME:-}" ]; then
+		RT=$CRANE_RUNTIME
+		command -v "$RT" >/dev/null 2>&1 || die "CRANE_RUNTIME=$RT is not installed"
+	elif command -v podman >/dev/null 2>&1; then
+		RT=podman
+	elif command -v docker >/dev/null 2>&1; then
+		RT=docker
+	else
+		die "no container runtime found. Install Podman (with podman-compose or a compose provider) or Docker (with the compose plugin)."
+	fi
+}
+
+find_compose() {
+	[ -n "$COMPOSE" ] && return 0
+	find_runtime
+	if [ "$RT" = docker ]; then
+		if docker compose version >/dev/null 2>&1; then COMPOSE="docker compose"
+		elif command -v docker-compose >/dev/null 2>&1; then COMPOSE="docker-compose"
+		fi
+	else
+		if podman compose version >/dev/null 2>&1; then COMPOSE="podman compose"
+		elif command -v podman-compose >/dev/null 2>&1; then COMPOSE="podman-compose"
+		fi
+	fi
+	[ -n "$COMPOSE" ] || die "no compose found for $RT. Install the docker compose plugin, or podman-compose."
+}
+
+compose() {
+	find_compose
+	set_compose_env
+	# shellcheck disable=SC2086
+	$COMPOSE -p "$PROJECT" -f "$HERE/compose.yaml" "$@"
+}
+
+ROOTLESS=""
+rootless_podman() {
+	if [ -z "$ROOTLESS" ]; then
+		ROOTLESS=no
+		if [ "$RT" = podman ] &&
+			[ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null || true)" = "true" ]; then
+			ROOTLESS=yes
+		fi
+	fi
+	[ "$ROOTLESS" = yes ]
+}
+
+# Rootless podman maps the invoking user to root inside a container, so files the
+# user owns are owned by uid 0 there. Docker and rootful podman keep host uids.
+run_as() {
+	if rootless_podman; then printf '0:0'; else printf '%s:%s' "$(id -u)" "$(id -g)"; fi
+}
+
+selinux_on() { [ -e /sys/fs/selinux/enforce ]; }
+
+set_compose_env() {
+	CRANE_RUN_AS=$(run_as)
+	if selinux_on; then CRANE_SELINUX_LABEL=",z"; else CRANE_SELINUX_LABEL=""; fi
+	CRANE_HTTP_PORT=4001
+	if [ -f runtime/compose.env ]; then
+		port=$(sed -n 's/^CRANE_HTTP_PORT=\([0-9][0-9]*\)$/\1/p' runtime/compose.env | head -n 1)
+		[ -n "$port" ] && CRANE_HTTP_PORT=$port
+	fi
+	export CRANE_RUN_AS CRANE_SELINUX_LABEL CRANE_HTTP_PORT
+}
+
+image_exists() { "$RT" image inspect "$1" >/dev/null 2>&1; }
+
+build_tools() {
+	say "building the tools image ($TOOLS_IMAGE)..."
+	"$RT" build -f deploy/Containerfile.tools -t "$TOOLS_IMAGE" .
+}
+
+ensure_tools_image() {
+	find_runtime
+	image_exists "$TOOLS_IMAGE" || build_tools
+}
+
+# tools_run <network: none|host|default> <crane_cli args...>
+EXTRA_ENV=""
+tools_run() {
+	net=$1
+	shift
+	ensure_tools_image
+	tty_opt=""
+	if [ -t 0 ] && [ -t 1 ]; then tty_opt="-t"; fi
+	net_opt=""
+	case "$net" in
+		none) net_opt="--network=none" ;;
+		host) net_opt="--network=host" ;;
+	esac
+	label_opt=""
+	if selinux_on; then label_opt="--security-opt=label=disable"; fi
+	if rootless_podman; then user_opt="--user=0:0"; else user_opt="--user=$(id -u):$(id -g)"; fi
+	env_opts="-e HOME=/tmp -e CRANE_URL"
+	for v in $EXTRA_ENV; do env_opts="$env_opts -e $v"; done
+	# shellcheck disable=SC2086
+	"$RT" run --rm -i $tty_opt $net_opt $label_opt $user_opt $env_opts \
+		-v "$HERE:/work" -w /work "$TOOLS_IMAGE" python3 -m crane_cli "$@"
+}
+
+stack_running() {
+	find_runtime
+	[ -n "$("$RT" ps -q --filter "label=com.docker.compose.project=$PROJECT" \
+		--filter "label=com.docker.compose.service=gateway" 2>/dev/null || true)" ]
+}
+
+# ── commands ─────────────────────────────────────────────────────────────────
+
+PROBE='import json, socket
+r = {}
+for h, p in (("1.1.1.1", 443), ("example.com", 443), ("gateway", 8787)):
+    k = "%s:%d" % (h, p)
+    try:
+        socket.create_connection((h, p), timeout=4).close()
+        r[k] = "open"
+    except Exception as e:
+        r[k] = "blocked: " + type(e).__name__
+print(json.dumps(r))'
+
+cmd_doctor() {
+	find_runtime
+	if image_exists "$TOOLS_IMAGE"; then t=yes; else t=no; fi
+	if image_exists "$CRANE_IMAGE"; then c=yes; else c=no; fi
+	stack=down
+	CRANE_DOCTOR_INSIDE=""
+	CRANE_DOCTOR_PERIMETER=""
+	if stack_running; then
+		stack=up
+		if [ -f runtime/config.json ]; then
+			CRANE_DOCTOR_INSIDE=$(compose exec -T gateway python3 -m crane_cli doctor --inside \
+				<runtime/config.json 2>/dev/null || true)
+		fi
+		CRANE_DOCTOR_PERIMETER=$(compose exec -T crane python3 -c "$PROBE" </dev/null 2>/dev/null || true)
+	fi
+	export CRANE_DOCTOR_INSIDE CRANE_DOCTOR_PERIMETER
+	EXTRA_ENV="CRANE_DOCTOR_INSIDE CRANE_DOCTOR_PERIMETER"
+	tools_run host doctor --stack "$stack" --images "crane-tools=$t,crane=$c" "$@"
+}
+
+cmd_up() {
+	[ -f crane.yaml ] || die "no crane.yaml here: run ./crane setup first"
+	tools_run none validate || die "crane.yaml has problems (listed above); fix them and rerun ./crane up"
+	tools_run none export || die "export failed"
+	say "starting the stack (the first build takes several minutes)..."
+	compose up -d --build
+	tools_run host wait-health --timeout "${CRANE_UP_TIMEOUT:-300}" ||
+		die "the stack started but crane is not healthy yet; see ./crane logs crane and ./crane doctor"
+	cat <<'EOF'
+
+crane is up. Next:
+  ./crane doctor              verify providers, door and perimeter
+  ./crane ask "say hello"     submit a first goal
+  ./crane chat | status | logs | down
+EOF
+}
+
+cmd_build() {
+	find_runtime
+	build_tools
+	say "building the crane image ($CRANE_IMAGE)..."
+	"$RT" build -f deploy/Containerfile --build-arg "BAKE_EMBEDDINGS=${CRANE_BAKE_EMBEDDINGS:-1}" \
+		-t "$CRANE_IMAGE" .
+}
+
+cmd_rescue() {
+	if [ -t 0 ] && [ -t 1 ]; then compose exec crane /app/bin/crane-rescue "$@"
+	else compose exec -T crane /app/bin/crane-rescue "$@"; fi
+}
+
+[ $# -gt 0 ] || { usage; exit 0; }
+cmd=$1
+shift
+case "$cmd" in
+	setup | provider) tools_run default "$cmd" "$@" ;;
+	validate | export) tools_run none "$cmd" "$@" ;;
+	ask | chat | status | inbox | decide) tools_run host "$cmd" "$@" ;;
+	doctor) cmd_doctor "$@" ;;
+	up) cmd_up ;;
+	down) compose down "$@" ;;
+	logs) compose logs -f --tail=200 "$@" ;;
+	build) cmd_build ;;
+	rescue) cmd_rescue "$@" ;;
+	help | -h | --help) usage ;;
+	*) printf 'crane: unknown command: %s\n\n' "$cmd" >&2; usage >&2; exit 2 ;;
+esac
