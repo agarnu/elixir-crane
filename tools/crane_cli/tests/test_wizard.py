@@ -11,7 +11,11 @@ import sys
 import tempfile
 import unittest
 
-import yaml
+try:
+    import yaml
+    HAVE_YAML = True
+except ImportError:  # pragma: no cover
+    HAVE_YAML = False
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_providers import SENTINEL, FakeServer  # noqa: E402
@@ -60,6 +64,7 @@ class Capture:
         return "\n".join(self.out)
 
 
+@unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
 class Base(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()

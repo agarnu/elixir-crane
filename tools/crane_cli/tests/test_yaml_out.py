@@ -11,7 +11,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-import yaml
+try:
+    import yaml
+    HAVE_YAML = True
+except ImportError:  # pragma: no cover
+    HAVE_YAML = False
 
 from crane_cli import yaml_out as Y
 
@@ -49,6 +53,7 @@ def representative_configs():
     return [ex, anth, router]
 
 
+@unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
 class RoundTripTests(unittest.TestCase):
     def test_safe_load_round_trip(self):
         for cfg in representative_configs():
@@ -118,6 +123,7 @@ class LayoutTests(unittest.TestCase):
             self.assertIn("Trade", Y.COMMENTS[k], k)
 
 
+@unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
 class ExampleTests(unittest.TestCase):
     def test_example_file_is_the_writers_output(self):
         with open(Y.EXAMPLE_PATH, encoding="utf-8") as fh:

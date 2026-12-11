@@ -18,6 +18,8 @@ jobs:
         run: python3 tools/release_ready.py --self-test
       - name: licence headers present
         run: python3 tools/add_license_headers.py --check
+      - name: install CLI test dependency (PyYAML)
+        run: pip install pyyaml
       - name: CLI unit tests
         run: PYTHONPATH=tools python3 -m unittest discover -s tools/crane_cli/tests
       - name: release tool unit tests
