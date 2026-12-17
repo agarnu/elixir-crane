@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A research section, `research/`: dated research notes, separate from the reference
+  documentation in `docs/`. First note: "Honest signals and free riders"
+  (`research/honest-signals-and-free-riders.md`).
+
 ## 0.1.0 — 2026-12-11
 
 First public version: a functional prototype.

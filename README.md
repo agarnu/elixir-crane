@@ -208,6 +208,10 @@ Start with [AGENTS.md](AGENTS.md): the directory map, the invariants a change mu
 checks to run. The documents under `docs/` are the description of record; where code and
 documentation disagree, the code is right and the documentation has a bug.
 
+## Research notes
+
+Dated notes on what was measured while running crane, written with Claude: [research/](research/).
+
 ## Roadmap (what the author intends next; none of it is promised)
 
 Consuming external MCP servers as governed tool actors; a web/fetch tool behind the gateway; a

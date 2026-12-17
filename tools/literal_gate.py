@@ -304,7 +304,9 @@ def scan(root: str, hashes: set[str], patterns=(), exclude=()) -> tuple[list[dic
         if text is None:
             binary.append(rel)
             continue
-        exempt_holder = rel in ATTRIBUTION_FILES
+        exempt_holder = rel in ATTRIBUTION_FILES or (
+            rel.startswith("research/") and rel.endswith(".md")
+        )
         for i, line in enumerate(text.split("\n"), 1):
             if rel != NAMES_FILE:
                 for tok in tokens(line):
