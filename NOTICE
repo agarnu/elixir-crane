@@ -28,7 +28,7 @@ These terms add no other restriction.
 
 DOCUMENTATION
 
-The documentation (the files under docs/, research/, README.md and the other Markdown documents at the
+The documentation (the files under docs/, README.md and the other Markdown documents at the
 repository root) is licensed under Creative Commons Attribution-ShareAlike 4.0 International
 (LICENSES/CC-BY-SA-4.0.txt). Attribute it as: "elixir-crane documentation, by Alberto García Núñez,
 https://github.com/agarnu/elixir-crane".
